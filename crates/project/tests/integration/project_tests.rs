@@ -12564,6 +12564,90 @@ async fn test_rename_type_matching_file_name(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+async fn test_save_buffers_and_sync_language_servers(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        path!("/dir"),
+        json!({
+            "open.rs": "",
+            "hidden.rs": "struct Foo;",
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs.clone(), [path!("/dir").as_ref()], cx).await;
+    let language_registry = project.read_with(cx, |project, _| project.languages().clone());
+    language_registry.add(rust_lang());
+    let mut fake_servers = language_registry.register_fake_lsp(
+        "Rust",
+        FakeLspAdapter {
+            capabilities: lsp::ServerCapabilities {
+                text_document_sync: Some(lsp::TextDocumentSyncCapability::Options(
+                    lsp::TextDocumentSyncOptions {
+                        open_close: Some(true),
+                        save: Some(lsp::TextDocumentSyncSaveOptions::Supported(true)),
+                        ..Default::default()
+                    },
+                )),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+
+    let (_open_buffer, _handle) = project
+        .update(cx, |project, cx| {
+            project.open_local_buffer_with_lsp(path!("/dir/open.rs"), cx)
+        })
+        .await
+        .unwrap();
+    let mut fake_server = fake_servers.next().await.unwrap();
+    fake_server
+        .receive_notification::<lsp::notification::DidOpenTextDocument>()
+        .await;
+
+    let hidden_buffer = project
+        .update(cx, |project, cx| {
+            project.open_local_buffer(path!("/dir/hidden.rs"), cx)
+        })
+        .await
+        .unwrap();
+    hidden_buffer.update(cx, |buffer, cx| buffer.edit([(7..10, "Bar")], None, cx));
+
+    project
+        .update(cx, |project, cx| {
+            project.save_buffers_and_sync_language_servers(
+                HashSet::from_iter([hidden_buffer.clone()]),
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+    cx.executor().run_until_parked();
+
+    let hidden_uri = lsp::Uri::from_file_path(path!("/dir/hidden.rs")).unwrap();
+    let did_open = fake_server
+        .receive_notification::<lsp::notification::DidOpenTextDocument>()
+        .await;
+    assert_eq!(did_open.text_document.uri, hidden_uri);
+    assert_eq!(did_open.text_document.text, "struct Bar;");
+    let did_save = fake_server
+        .receive_notification::<lsp::notification::DidSaveTextDocument>()
+        .await;
+    assert_eq!(did_save.text_document.uri, hidden_uri);
+    let did_close = fake_server
+        .receive_notification::<lsp::notification::DidCloseTextDocument>()
+        .await;
+    assert_eq!(did_close.text_document.uri, hidden_uri);
+    assert_eq!(
+        fs.load(path!("/dir/hidden.rs").as_ref()).await.unwrap(),
+        "struct Bar;"
+    );
+}
+
+#[gpui::test]
 async fn test_rename_files_matching_renamed_type(cx: &mut gpui::TestAppContext) {
     init_test(cx);
 

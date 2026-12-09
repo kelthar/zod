@@ -8412,7 +8412,7 @@ impl Editor {
             } else if let Some(project) = project {
                 let edited_buffers = project_transaction.0.into_keys().collect();
                 let save_task = project.update(cx, |project, cx| {
-                    project.save_buffers(edited_buffers, cx)
+                    project.save_buffers_and_sync_language_servers(edited_buffers, cx)
                 });
                 save_task.await?;
             }

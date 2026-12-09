@@ -3679,6 +3679,26 @@ impl Project {
         })
     }
 
+    /// Saves buffers edited outside of any editor, such as by a rename, so that their
+    /// language servers pick up the new contents. Buffers that weren't open in a server are
+    /// opened in it while saving and closed afterwards, making it read the saved file.
+    pub fn save_buffers_and_sync_language_servers(
+        &self,
+        buffers: HashSet<Entity<Buffer>>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let lsp_buffer_handles = buffers
+            .iter()
+            .map(|buffer| self.register_buffer_with_language_servers(buffer, cx))
+            .collect::<Vec<_>>();
+        let save_task = self.save_buffers(buffers, cx);
+        cx.spawn(async move |_, _| {
+            let result = save_task.await;
+            drop(lsp_buffer_handles);
+            result
+        })
+    }
+
     pub fn save_buffer(&self, buffer: Entity<Buffer>, cx: &mut Context<Self>) -> Task<Result<()>> {
         self.buffer_store
             .update(cx, |buffer_store, cx| buffer_store.save_buffer(buffer, cx))
