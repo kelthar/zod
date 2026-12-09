@@ -1,9 +1,14 @@
-//! Shows the failing tests of the last test run in a dock panel.
+//! Shows the failing tests of the last test run in a dock panel, and build errors in a
+//! separate [`BuildErrorsPanel`].
 //!
 //! A task opts in by setting the [`RESULTS_DIRECTORY_ENV`] environment variable to a directory
 //! where it writes `.trx` files, e.g. `dotnet test --logger trx --results-directory <dir>`.
 
+mod build_errors_panel;
+mod msbuild;
 mod trx;
+
+pub use build_errors_panel::BuildErrorsPanel;
 
 use std::{
     path::{Path, PathBuf},
@@ -31,7 +36,7 @@ use workspace::{
     tasks::ScheduledTaskResult,
 };
 
-use crate::trx::{SourceLocation, TestFailure, TestRunSummary};
+use crate::trx::{TestFailure, TestRunSummary};
 
 /// Environment variable that marks a task as a test run whose `.trx` results should be shown.
 pub const RESULTS_DIRECTORY_ENV: &str = "ZOD_TEST_RESULTS_DIR";
@@ -49,6 +54,7 @@ actions!(
 );
 
 pub fn init(cx: &mut App) {
+    build_errors_panel::init(cx);
     cx.observe_new(|workspace: &mut Workspace, _, _| {
         workspace.register_action(|workspace, _: &ToggleFocus, window, cx| {
             workspace.toggle_panel_focus::<TestResultsPanel>(window, cx);
@@ -229,7 +235,9 @@ impl TestResultsPanel {
         let project = self.project.clone();
         cx.spawn_in(window, async move |_, cx| {
             match failure.location {
-                Some(location) => open_location(workspace, location, cx).await,
+                Some(location) => {
+                    open_location(workspace, location.path, location.line, 1, cx).await
+                }
                 None => open_test_symbol(workspace, project, &failure, cx).await,
             }
         })
@@ -285,7 +293,7 @@ impl TestResultsPanel {
                         ScheduledTaskResult::Cancelled => "Test run was cancelled.",
                         ScheduledTaskResult::SpawnFailed => "Test run could not be started.",
                         ScheduledTaskResult::Success | ScheduledTaskResult::Failure => {
-                            "No test results were produced. Check the terminal for build errors."
+                            "No test results were produced. See the Build Errors panel or the terminal."
                         }
                     };
                     Label::new(reason).color(Color::Warning).into_any_element()
@@ -430,14 +438,17 @@ async fn read_results(
     Ok(summary)
 }
 
-async fn open_location(
+/// Opens `path` with the cursor at the one-based `line` and `column`.
+pub(crate) async fn open_location(
     workspace: WeakEntity<Workspace>,
-    location: SourceLocation,
+    path: PathBuf,
+    line: u32,
+    column: u32,
     cx: &mut AsyncWindowContext,
 ) -> Result<()> {
     let open = workspace.update_in(cx, |workspace, window, cx| {
         workspace.open_abs_path(
-            location.path.clone(),
+            path,
             OpenOptions {
                 visible: Some(OpenVisible::None),
                 ..OpenOptions::default()
@@ -449,7 +460,7 @@ async fn open_location(
     let item = open.await?;
     if let Some(editor) = item.downcast::<Editor>() {
         editor.update_in(cx, |editor, window, cx| {
-            let point = Point::new(location.line.saturating_sub(1), 0);
+            let point = Point::new(line.saturating_sub(1), column.saturating_sub(1));
             editor.go_to_singleton_buffer_point(point, window, cx);
         })?;
     }

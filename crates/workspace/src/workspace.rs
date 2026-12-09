@@ -1588,6 +1588,13 @@ pub enum Event {
         task: Box<task::SpawnInTerminal>,
         result: tasks::ScheduledTaskResult,
     },
+    /// A task running in a terminal has exited. Emitted for scheduled tasks and for debug
+    /// build tasks, with the text the terminal shows when the task exits.
+    TaskOutput {
+        task: Box<task::SpawnInTerminal>,
+        output: Arc<str>,
+        success: bool,
+    },
 }
 
 /// Controls which types of items should be made visible in the project panel

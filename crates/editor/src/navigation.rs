@@ -1525,7 +1525,11 @@ impl Editor {
                 };
                 let allow_preview = PreviewTabsSettings::get_global(cx)
                     .enable_preview_multibuffer_from_code_navigation;
-                Self::open_locations_in_multibuffer(
+                let buffer_ids = locations
+                    .keys()
+                    .map(|buffer| buffer.read(cx).remote_id())
+                    .collect::<Vec<_>>();
+                if let Some((references_editor, _)) = Self::open_locations_in_multibuffer(
                     workspace,
                     locations,
                     title,
@@ -1534,7 +1538,11 @@ impl Editor {
                     MultibufferSelectionMode::First,
                     window,
                     cx,
-                );
+                ) {
+                    references_editor.update(cx, |references_editor, cx| {
+                        references_editor.fold_buffers(buffer_ids, cx)
+                    });
+                }
                 Navigated::Yes
             })
         }))

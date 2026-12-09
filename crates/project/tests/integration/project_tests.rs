@@ -12450,6 +12450,221 @@ async fn test_rename(cx: &mut gpui::TestAppContext) {
     );
 }
 
+#[gpui::test]
+async fn test_rename_type_matching_file_name(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        path!("/dir"),
+        json!({
+            "Bar.rs": "fn Foo() {}\npub struct FooBar;\npub struct Foo;",
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs.clone(), [path!("/dir").as_ref()], cx).await;
+    let language_registry = project.read_with(cx, |project, _| project.languages().clone());
+    language_registry.add(rust_lang());
+    let mut fake_servers = language_registry.register_fake_lsp(
+        "Rust",
+        FakeLspAdapter {
+            capabilities: lsp::ServerCapabilities {
+                document_symbol_provider: Some(lsp::OneOf::Left(true)),
+                rename_provider: Some(lsp::OneOf::Left(true)),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+
+    let (buffer, _handle) = project
+        .update(cx, |project, cx| {
+            project.open_local_buffer_with_lsp(path!("/dir/Bar.rs"), cx)
+        })
+        .await
+        .unwrap();
+    let fake_server = fake_servers.next().await.unwrap();
+    cx.executor().run_until_parked();
+
+    let file_uri = lsp::Uri::from_file_path(path!("/dir/Bar.rs")).unwrap();
+    fake_server.set_request_handler::<lsp::request::DocumentSymbolRequest, _, _>({
+        let file_uri = file_uri.clone();
+        move |_, _| {
+            let file_uri = file_uri.clone();
+            async move {
+                #[allow(deprecated)]
+                let symbol = |name: &str, kind, line, end_column| lsp::SymbolInformation {
+                    name: name.to_string(),
+                    kind,
+                    tags: None,
+                    deprecated: None,
+                    location: lsp::Location::new(
+                        file_uri.clone(),
+                        lsp::Range::new(
+                            lsp::Position::new(line, 0),
+                            lsp::Position::new(line, end_column),
+                        ),
+                    ),
+                    container_name: None,
+                };
+                Ok(Some(lsp::DocumentSymbolResponse::Flat(vec![
+                    symbol("Foo", lsp::SymbolKind::FUNCTION, 0, 11),
+                    symbol("FooBar", lsp::SymbolKind::STRUCT, 1, 18),
+                    symbol("Foo", lsp::SymbolKind::STRUCT, 2, 15),
+                ])))
+            }
+        }
+    });
+    fake_server.set_request_handler::<lsp::request::Rename, _, _>(move |params, _| {
+        let file_uri = file_uri.clone();
+        async move {
+            assert_eq!(
+                params.text_document_position.position,
+                lsp::Position::new(2, 11)
+            );
+            assert_eq!(params.new_name, "Bar");
+            Ok(Some(lsp::WorkspaceEdit {
+                changes: Some(
+                    [(
+                        file_uri,
+                        vec![lsp::TextEdit::new(
+                            lsp::Range::new(lsp::Position::new(2, 11), lsp::Position::new(2, 14)),
+                            "Bar".to_string(),
+                        )],
+                    )]
+                    .into_iter()
+                    .collect(),
+                ),
+                ..Default::default()
+            }))
+        }
+    });
+
+    let worktree_id = project.read_with(cx, |project, cx| {
+        project.worktrees(cx).next().unwrap().read(cx).id()
+    });
+    let transaction = project
+        .update(cx, |project, cx| {
+            project.rename_type_matching_file_name(
+                (worktree_id, rel_path("Bar.rs")).into(),
+                "Foo".to_string(),
+                "Bar".to_string(),
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(transaction.0.len(), 1);
+    assert_eq!(
+        buffer.read_with(cx, |buffer, _| buffer.text()),
+        "fn Foo() {}\npub struct FooBar;\npub struct Bar;"
+    );
+}
+
+#[gpui::test]
+async fn test_rename_files_matching_renamed_type(cx: &mut gpui::TestAppContext) {
+    init_test(cx);
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        path!("/dir"),
+        json!({
+            "Foo.rs": "pub struct Foo;",
+            "other.rs": "use Foo;",
+        }),
+    )
+    .await;
+
+    let project = Project::test(fs.clone(), [path!("/dir").as_ref()], cx).await;
+    let language_registry = project.read_with(cx, |project, _| project.languages().clone());
+    language_registry.add(rust_lang());
+    let mut fake_servers = language_registry.register_fake_lsp(
+        "Rust",
+        FakeLspAdapter {
+            capabilities: lsp::ServerCapabilities {
+                document_symbol_provider: Some(lsp::OneOf::Left(true)),
+                rename_provider: Some(lsp::OneOf::Left(true)),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+
+    let (buffer, _handle) = project
+        .update(cx, |project, cx| {
+            project.open_local_buffer_with_lsp(path!("/dir/Foo.rs"), cx)
+        })
+        .await
+        .unwrap();
+    let fake_server = fake_servers.next().await.unwrap();
+    cx.executor().run_until_parked();
+
+    let foo_uri = lsp::Uri::from_file_path(path!("/dir/Foo.rs")).unwrap();
+    let other_uri = lsp::Uri::from_file_path(path!("/dir/other.rs")).unwrap();
+    fake_server.set_request_handler::<lsp::request::Rename, _, _>(move |_, _| {
+        let foo_uri = foo_uri.clone();
+        let other_uri = other_uri.clone();
+        async move {
+            let edit = |start, end| {
+                vec![lsp::TextEdit::new(
+                    lsp::Range::new(lsp::Position::new(0, start), lsp::Position::new(0, end)),
+                    "Bar".to_string(),
+                )]
+            };
+            Ok(Some(lsp::WorkspaceEdit {
+                changes: Some(
+                    [(foo_uri, edit(11, 14)), (other_uri, edit(4, 7))]
+                        .into_iter()
+                        .collect(),
+                ),
+                ..Default::default()
+            }))
+        }
+    });
+    fake_server.set_request_handler::<lsp::request::DocumentSymbolRequest, _, _>(
+        |params, _| async move {
+            #[allow(deprecated)]
+            Ok(Some(lsp::DocumentSymbolResponse::Flat(vec![
+                lsp::SymbolInformation {
+                    name: "Bar".to_string(),
+                    kind: lsp::SymbolKind::STRUCT,
+                    tags: None,
+                    deprecated: None,
+                    location: lsp::Location::new(
+                        params.text_document.uri,
+                        lsp::Range::new(lsp::Position::new(0, 0), lsp::Position::new(0, 15)),
+                    ),
+                    container_name: None,
+                },
+            ])))
+        },
+    );
+
+    let transaction = project
+        .update(cx, |project, cx| {
+            project.perform_rename(buffer.clone(), 11, "Bar".to_string(), None, cx)
+        })
+        .await
+        .unwrap();
+    project
+        .update(cx, |project, cx| {
+            project.rename_files_matching_renamed_type(&transaction, "Foo", "Bar".to_string(), cx)
+        })
+        .await
+        .unwrap();
+    cx.executor().run_until_parked();
+
+    assert!(fs.is_file(path!("/dir/Bar.rs").as_ref()).await);
+    assert!(!fs.is_file(path!("/dir/Foo.rs").as_ref()).await);
+    assert!(fs.is_file(path!("/dir/other.rs").as_ref()).await);
+    assert_eq!(
+        buffer.read_with(cx, |buffer, _| buffer.file().unwrap().path().clone()),
+        rel_path("Bar.rs").into_arc()
+    );
+}
+
 // Regression test for https://github.com/zed-industries/zed/issues/59077:
 // a "rename symbol" whose workspace edit also renames the file used to swap the
 // two files' contents. The edited content must end up in the renamed file, and

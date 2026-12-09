@@ -888,6 +888,11 @@ pub struct ProjectPanelSettingsContent {
     ///
     /// Default: false
     pub hide_root: Option<bool>,
+    /// Whether renaming a file also renames the class, interface, struct or enum
+    /// declared in it whose name matches the old file name, using the language server.
+    ///
+    /// Default: true
+    pub rename_symbol_on_file_rename: Option<bool>,
     /// Whether to hide the hidden entries in the project panel.
     ///
     /// Default: false

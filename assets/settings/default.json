@@ -815,6 +815,12 @@
   "relative_line_numbers": "disabled",
   // If 'search_wrap' is disabled, search result do not wrap around the end of the file.
   "search_wrap": true,
+  // Whether to open a multibuffer showing the changed files after renaming a symbol.
+  // When disabled, the edited files are saved instead.
+  "show_rename_changes": true,
+  // Whether renaming a class, interface, struct or enum also renames the file
+  // declaring it when the file name matches the old symbol name.
+  "rename_file_on_symbol_rename": true,
   // Search options to enable by default when opening new project and buffer searches.
   "search": {
     // Whether to show the project search button in the status bar.
@@ -999,6 +1005,9 @@
     // Whether to hide the root entry when only one folder is open in the window;
     // this also affects how file paths appear in the file finder history.
     "hide_root": false,
+    // Whether renaming a file also renames the class, interface, struct or enum
+    // declared in it whose name matches the old file name, using the language server.
+    "rename_symbol_on_file_rename": true,
     // Whether to hide the hidden entries in the project panel.
     "hide_hidden": false,
     // Settings for automatically opening files.

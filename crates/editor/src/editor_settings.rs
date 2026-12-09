@@ -50,6 +50,8 @@ pub struct EditorSettings {
     pub middle_click_paste: bool,
     pub double_click_in_multibuffer: DoubleClickInMultibuffer,
     pub search_wrap: bool,
+    pub show_rename_changes: bool,
+    pub rename_file_on_symbol_rename: bool,
     pub search: SearchSettings,
     pub auto_signature_help: bool,
     pub language_detection: bool,
@@ -317,6 +319,8 @@ impl Settings for EditorSettings {
             middle_click_paste: editor.middle_click_paste.unwrap(),
             double_click_in_multibuffer: editor.double_click_in_multibuffer.unwrap(),
             search_wrap: editor.search_wrap.unwrap(),
+            show_rename_changes: editor.show_rename_changes.unwrap(),
+            rename_file_on_symbol_rename: editor.rename_file_on_symbol_rename.unwrap(),
             search: SearchSettings {
                 button: search.button.unwrap(),
                 whole_word: search.whole_word.unwrap(),

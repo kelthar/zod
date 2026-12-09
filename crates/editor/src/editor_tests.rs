@@ -35419,15 +35419,28 @@ async fn test_find_all_references_with_reversed_server_range(cx: &mut TestAppCon
             2,
             "references should open in a new multibuffer editor"
         );
-        let references_text = editors
+        let references_editor = editors
             .into_iter()
             .find(|new_editor| *new_editor != test_editor_cx.entity())
             .expect("should have one non-test editor")
-            .read(test_editor_cx)
-            .text(test_editor_cx);
+            .read(test_editor_cx);
+        let references_text = references_editor.text(test_editor_cx);
         assert!(
             references_text.contains("fn three()"),
             "the reversed range's rows should be excerpted, got: {references_text:?}"
+        );
+        let buffer_ids = references_editor
+            .buffer()
+            .read(test_editor_cx)
+            .all_buffers()
+            .into_iter()
+            .map(|buffer| buffer.read(test_editor_cx).remote_id())
+            .collect::<Vec<_>>();
+        assert!(
+            buffer_ids
+                .iter()
+                .all(|buffer_id| references_editor.is_buffer_folded(*buffer_id, test_editor_cx)),
+            "references should be collapsed by default"
         );
     });
 }

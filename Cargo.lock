@@ -18185,6 +18185,7 @@ dependencies = [
  "paths",
  "project",
  "quick-xml 0.41.0",
+ "regex",
  "task",
  "ui",
  "util",

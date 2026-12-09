@@ -1227,7 +1227,7 @@ impl RunningState {
                 let terminal_view = cx.new_window_entity(|window, cx| {
                     TerminalView::new(
                         terminal.clone(),
-                        weak_workspace,
+                        weak_workspace.clone(),
                         None,
                         weak_project,
                         window,
@@ -1248,6 +1248,17 @@ impl RunningState {
                     .read_with(cx, |terminal, cx| terminal.wait_for_completed_task(cx))
                     .await
                     .context("Failed to wait for completed task")?;
+
+                let output = terminal.read_with(cx, |terminal, _| terminal.get_content());
+                weak_workspace
+                    .update(cx, |_, cx| {
+                        cx.emit(workspace::Event::TaskOutput {
+                            task: Box::new(task_with_shell.clone()),
+                            output: output.into(),
+                            success: exit_status.success(),
+                        })
+                    })
+                    .ok();
 
                 if !exit_status.success() {
                     anyhow::bail!("Build failed");

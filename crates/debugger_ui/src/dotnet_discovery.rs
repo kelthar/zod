@@ -341,8 +341,12 @@ async fn evaluate_project(dotnet: &Path, csproj: &Path) -> Result<Option<DotnetP
     let launch_profiles = if is_runnable {
         let launch_settings = project_dir.join("Properties").join("launchSettings.json");
         match std::fs::read_to_string(&launch_settings) {
+            // A broken launchSettings.json must not hide the project; it is still runnable
+            // without profiles.
             Ok(content) => parse_launch_settings(&content, project_dir)
-                .with_context(|| format!("parsing {}", launch_settings.display()))?,
+                .with_context(|| format!("parsing {}", launch_settings.display()))
+                .inspect_err(|error| log::warn!("{error:#}"))
+                .unwrap_or_default(),
             Err(_) => Vec::new(),
         }
     } else {
@@ -420,6 +424,8 @@ fn is_net_core_target_framework(framework: &str) -> bool {
 }
 
 fn parse_launch_settings(content: &str, project_dir: &Path) -> Result<Vec<LaunchProfile>> {
+    // Visual Studio writes launchSettings.json with a UTF-8 byte order mark.
+    let content = content.strip_prefix('\u{FEFF}').unwrap_or(content);
     let settings: serde_json_lenient::Value = serde_json_lenient::from_str(content)?;
     let Some(profiles) = settings
         .get("profiles")
@@ -561,6 +567,22 @@ mod tests {
                     ..LaunchProfile::default()
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn test_parse_launch_settings_with_byte_order_mark() {
+        let profiles = parse_launch_settings(
+            "\u{FEFF}{ \"profiles\": { \"https\": { \"commandName\": \"Project\" } } }",
+            Path::new("/repo/Api"),
+        )
+        .unwrap();
+        assert_eq!(
+            profiles,
+            vec![LaunchProfile {
+                name: "https".into(),
+                ..LaunchProfile::default()
+            }]
         );
     }
 

@@ -931,6 +931,58 @@ pub struct DocumentSymbol {
     pub children: Vec<DocumentSymbol>,
 }
 
+fn find_type_symbol_named<'a>(
+    symbols: &'a [DocumentSymbol],
+    name: &str,
+) -> Option<&'a DocumentSymbol> {
+    symbols.iter().find_map(|symbol| {
+        let is_type_definition = matches!(
+            symbol.kind,
+            language::SymbolKind::Class
+                | language::SymbolKind::Interface
+                | language::SymbolKind::Struct
+                | language::SymbolKind::Enum
+        );
+        if is_type_definition && symbol.name == name {
+            Some(symbol)
+        } else {
+            find_type_symbol_named(&symbol.children, name)
+        }
+    })
+}
+
+/// Servers answering with flat `SymbolInformation` only report the whole declaration
+/// range, so the identifier has to be located within it.
+fn identifier_position_in_range(
+    buffer: &Buffer,
+    range: &Range<Unclipped<PointUtf16>>,
+    name: &str,
+) -> Option<PointUtf16> {
+    let start_offset = buffer
+        .clip_point_utf16(range.start, text::Bias::Left)
+        .to_offset(buffer);
+    let end_offset = buffer
+        .clip_point_utf16(range.end, text::Bias::Right)
+        .to_offset(buffer);
+    let text: String = buffer.text_for_range(start_offset..end_offset).collect();
+    let is_identifier_char = |character: char| character.is_alphanumeric() || character == '_';
+    text.match_indices(name).find_map(|(index, _)| {
+        let preceded_by_identifier = text[..index]
+            .chars()
+            .next_back()
+            .is_some_and(is_identifier_char);
+        let followed_by_identifier = text[index + name.len()..]
+            .chars()
+            .next()
+            .is_some_and(is_identifier_char);
+        if preceded_by_identifier || followed_by_identifier {
+            None
+        } else {
+            Some((start_offset + index).to_point_utf16(buffer))
+        }
+    })
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct HoverBlock {
     pub text: String,
@@ -2788,6 +2840,103 @@ impl Project {
                 })
                 .ok();
             Ok(entry)
+        })
+    }
+
+    /// Renames the type definition (class, interface, struct, enum, ...) in the file at
+    /// `project_path` whose name exactly matches `old_name` to `new_name`, using the
+    /// language server's rename. Returns an empty transaction if no such definition is found.
+    pub fn rename_type_matching_file_name(
+        &mut self,
+        project_path: ProjectPath,
+        old_name: String,
+        new_name: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<ProjectTransaction>> {
+        let open_buffer = self.open_buffer(project_path, cx);
+        cx.spawn(async move |project, cx| {
+            let buffer = open_buffer.await?;
+            // Keeps the buffer registered with its language servers until the rename completes.
+            let _lsp_buffer_handle = project.update(cx, |project, cx| {
+                project.register_buffer_with_language_servers(&buffer, cx)
+            })?;
+            let symbols_task =
+                project.update(cx, |project, cx| project.document_symbols(&buffer, cx))?;
+            let symbols = symbols_task.await?;
+            let Some(symbol) = find_type_symbol_named(&symbols, &old_name) else {
+                return Ok(ProjectTransaction::default());
+            };
+            let Some(position) = buffer.read_with(cx, |buffer, _| {
+                identifier_position_in_range(buffer, &symbol.selection_range, &old_name)
+            }) else {
+                return Ok(ProjectTransaction::default());
+            };
+            let rename_task = project.update(cx, |project, cx| {
+                project.perform_rename(buffer.clone(), position, new_name, None, cx)
+            })?;
+            rename_task.await
+        })
+    }
+
+    /// After a symbol rename from `old_name` to `new_name`, renames each edited file named
+    /// `old_name` (ignoring the extension) that now declares a type definition named `new_name`.
+    pub fn rename_files_matching_renamed_type(
+        &mut self,
+        transaction: &ProjectTransaction,
+        old_name: &str,
+        new_name: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        if new_name.contains(['/', '\\']) {
+            return Task::ready(Ok(()));
+        }
+        let file_renames = transaction
+            .0
+            .keys()
+            .filter_map(|buffer| {
+                let file = buffer.read(cx).file()?;
+                if file.path().file_stem()? != old_name {
+                    return None;
+                }
+                let worktree_id = file.worktree_id(cx);
+                let old_path = file.path().clone();
+                let entry_id = self
+                    .entry_for_path(&(worktree_id, old_path.clone()).into(), cx)?
+                    .id;
+                let new_file_name = match old_path.extension() {
+                    Some(extension) => format!("{new_name}.{extension}"),
+                    None => new_name.clone(),
+                };
+                let new_file_name = RelPath::from_unix_str(&new_file_name).ok()?;
+                let new_path: Arc<RelPath> = match old_path.parent() {
+                    Some(parent) => parent.join(new_file_name).into(),
+                    None => new_file_name.into_arc(),
+                };
+                let new_project_path = ProjectPath {
+                    worktree_id,
+                    path: new_path,
+                };
+                if self.entry_for_path(&new_project_path, cx).is_some() {
+                    return None;
+                }
+                Some((buffer.clone(), entry_id, new_project_path))
+            })
+            .collect::<Vec<_>>();
+
+        cx.spawn(async move |project, cx| {
+            for (buffer, entry_id, new_project_path) in file_renames {
+                let symbols_task =
+                    project.update(cx, |project, cx| project.document_symbols(&buffer, cx))?;
+                let symbols = symbols_task.await?;
+                if find_type_symbol_named(&symbols, &new_name).is_none() {
+                    continue;
+                }
+                let rename_task = project.update(cx, |project, cx| {
+                    project.rename_entry(entry_id, new_project_path, cx)
+                })?;
+                rename_task.await?;
+            }
+            Ok(())
         })
     }
 

@@ -3732,7 +3732,7 @@ fn languages_and_tools_page(cx: &App) -> SettingsPage {
 }
 
 fn search_and_files_page() -> SettingsPage {
-    fn search_section() -> [SettingsPageItem; 10] {
+    fn search_section() -> [SettingsPageItem; 12] {
         [
             SettingsPageItem::SectionHeader("Search"),
             SettingsPageItem::SettingItem(SettingItem {
@@ -3844,6 +3844,36 @@ fn search_and_files_page() -> SettingsPage {
                     pick: |settings_content| settings_content.editor.search_wrap.as_ref(),
                     write: |settings_content, value, _| {
                         settings_content.editor.search_wrap = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Show Rename Changes",
+                description: "Whether to open a multibuffer showing the changed files after renaming a symbol. When disabled, the edited files are saved instead.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("show_rename_changes"),
+                    pick: |settings_content| settings_content.editor.show_rename_changes.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content.editor.show_rename_changes = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Rename File on Symbol Rename",
+                description: "Whether renaming a class, interface, struct or enum also renames the file declaring it when the file name matches the old symbol name.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("rename_file_on_symbol_rename"),
+                    pick: |settings_content| {
+                        settings_content.editor.rename_file_on_symbol_rename.as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content.editor.rename_file_on_symbol_rename = value;
                     },
                 }),
                 metadata: None,
@@ -5508,7 +5538,7 @@ fn window_and_layout_page() -> SettingsPage {
 }
 
 fn panels_page() -> SettingsPage {
-    fn project_panel_section() -> [SettingsPageItem; 30] {
+    fn project_panel_section() -> [SettingsPageItem; 31] {
         [
             SettingsPageItem::SectionHeader("Project Panel"),
             SettingsPageItem::SettingItem(SettingItem {
@@ -6081,6 +6111,29 @@ fn panels_page() -> SettingsPage {
                             .project_panel
                             .get_or_insert_default()
                             .hide_root = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Rename Symbol on File Rename",
+                description: "Whether renaming a file also renames the class, interface, struct or enum declared in it whose name matches the old file name.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("project_panel.rename_symbol_on_file_rename"),
+                    pick: |settings_content| {
+                        settings_content
+                            .project_panel
+                            .as_ref()?
+                            .rename_symbol_on_file_rename
+                            .as_ref()
+                    },
+                    write: |settings_content, value, _| {
+                        settings_content
+                            .project_panel
+                            .get_or_insert_default()
+                            .rename_symbol_on_file_rename = value;
                     },
                 }),
                 metadata: None,

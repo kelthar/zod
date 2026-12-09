@@ -8373,6 +8373,10 @@ impl Editor {
         }
 
         let old_name = rename.old_name;
+        let show_rename_changes = EditorSettings::get_global(cx).show_rename_changes;
+        let rename_file_on_symbol_rename =
+            EditorSettings::get_global(cx).rename_file_on_symbol_rename;
+        let project = self.project.clone();
 
         let rename = self.semantics_provider.as_ref()?.perform_rename(
             &buffer,
@@ -8384,14 +8388,34 @@ impl Editor {
 
         Some(cx.spawn_in(window, async move |editor, cx| {
             let project_transaction = rename.await?;
-            Self::open_project_transaction(
-                &editor,
-                workspace,
-                project_transaction,
-                format!("Rename: {} → {}", old_name, new_name),
-                cx,
-            )
-            .await?;
+            if rename_file_on_symbol_rename && let Some(project) = &project {
+                let file_rename_task = project.update(cx, |project, cx| {
+                    project.rename_files_matching_renamed_type(
+                        &project_transaction,
+                        &old_name,
+                        new_name.clone(),
+                        cx,
+                    )
+                });
+                // A failed file rename shouldn't hide the symbol rename's results.
+                file_rename_task.await.log_err();
+            }
+            if show_rename_changes {
+                Self::open_project_transaction(
+                    &editor,
+                    workspace,
+                    project_transaction,
+                    format!("Rename: {} → {}", old_name, new_name),
+                    cx,
+                )
+                .await?;
+            } else if let Some(project) = project {
+                let edited_buffers = project_transaction.0.into_keys().collect();
+                let save_task = project.update(cx, |project, cx| {
+                    project.save_buffers(edited_buffers, cx)
+                });
+                save_task.await?;
+            }
 
             editor.update(cx, |editor, cx| {
                 editor.refresh_document_highlights(cx);

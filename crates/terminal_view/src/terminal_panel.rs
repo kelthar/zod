@@ -1842,6 +1842,7 @@ impl workspace::TerminalProvider for TerminalProvider {
         cx: &mut App,
     ) -> Task<Option<Result<ExitStatus>>> {
         let terminal_panel = self.0.clone();
+        let workspace = self.0.read(cx).workspace.clone();
         window.spawn(cx, async move |cx| {
             let terminal = terminal_panel
                 .update_in(cx, |terminal_panel, window, cx| {
@@ -1855,6 +1856,18 @@ impl workspace::TerminalProvider for TerminalProvider {
                         .read_with(cx, |terminal, cx| terminal.wait_for_completed_task(cx))
                         .ok()?
                         .await?;
+                    if let Ok(output) = terminal.read_with(cx, |terminal, _| terminal.get_content())
+                    {
+                        workspace
+                            .update(cx, |_, cx| {
+                                cx.emit(workspace::Event::TaskOutput {
+                                    task: Box::new(task),
+                                    output: output.into(),
+                                    success: exit_status.success(),
+                                })
+                            })
+                            .ok();
+                    }
                     Some(Ok(exit_status))
                 }
                 Err(e) => Some(Err(e)),

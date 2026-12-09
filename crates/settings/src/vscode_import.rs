@@ -325,6 +325,8 @@ impl VsCodeSettings {
             scrollbar: self.scrollbar_content(),
             search: self.search_content(),
             search_wrap: None,
+            show_rename_changes: None,
+            rename_file_on_symbol_rename: None,
             seed_search_query_from_cursor: self.read_enum(
                 "editor.find.seedSearchStringFromSelection",
                 |s| match s {
@@ -865,6 +867,7 @@ impl VsCodeSettings {
             hide_gitignore: self.read_bool("explorer.excludeGitIgnore"),
             hide_hidden: None,
             hide_root: None,
+            rename_symbol_on_file_rename: None,
             indent_guides: None,
             indent_size: None,
             scrollbar: self.read_bool("workbench.list.horizontalScrolling").map(

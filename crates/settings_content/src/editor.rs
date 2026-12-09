@@ -161,6 +161,18 @@ pub struct EditorSettingsContent {
     /// Default: true
     pub search_wrap: Option<bool>,
 
+    /// Whether to open a multibuffer showing the changed files after renaming a symbol.
+    /// When disabled, the edited files are saved instead.
+    ///
+    /// Default: true
+    pub show_rename_changes: Option<bool>,
+
+    /// Whether renaming a class, interface, struct or enum also renames the file
+    /// declaring it when the file name matches the old symbol name.
+    ///
+    /// Default: true
+    pub rename_file_on_symbol_rename: Option<bool>,
+
     /// Defaults to use when opening a new buffer and project search items.
     ///
     /// Default: nothing is enabled

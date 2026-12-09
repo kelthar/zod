@@ -5123,6 +5123,18 @@ This is separate from `project_panel.sticky_scroll`, which controls sticky folde
 - Setting: `search_wrap`
 - Default: `true`
 
+## Show Rename Changes
+
+- Description: Whether to open a multibuffer showing the changed files after renaming a symbol. When disabled, Zed saves the edited files instead.
+- Setting: `show_rename_changes`
+- Default: `true`
+
+## Rename File on Symbol Rename
+
+- Description: When you rename a class, interface, struct or enum, also rename the file that declares it if the file name (without extension) matches the old symbol name. This uses the language server's document symbols, so it needs a running language server that supports them.
+- Setting: `rename_file_on_symbol_rename`
+- Default: `true`
+
 ## Seed Search Query From Cursor
 
 - Description: When to populate a new search's query based on the text under the cursor.
@@ -6671,6 +6683,7 @@ See [Changing Vim Mode Settings](../vim.md#changing-vim-mode-settings) for a mor
     "diagnostic_badges": false,
     "git_status_indicator": false,
     "hide_root": false,
+    "rename_symbol_on_file_rename": true,
     "hide_hidden": false,
     "starts_open": true,
     "auto_open": {
@@ -6692,6 +6705,20 @@ These settings belong inside the `project_panel` object.
 | `title_tooltip_delay`  | `"default"` | Title tooltip delay: `"default"` for 1500 ms, `"disabled"`, or `{"custom": 500}` for a custom delay in milliseconds. |
 | `diagnostic_badges`    | `false`     | Show error and warning count badges next to file names.                                                              |
 | `git_status_indicator` | `false`     | Show Git status indicators next to file names.                                                                       |
+
+### Rename Symbol on File Rename
+
+- Description: When you rename a file in the Project Panel, also rename the class, interface, struct or enum declared in it whose name matches the old file name. The rename runs through the language server, so it needs a running language server that supports document symbols and rename.
+- Setting: `rename_symbol_on_file_rename`
+- Default: `true`
+
+```json [settings]
+{
+  "project_panel": {
+    "rename_symbol_on_file_rename": false
+  }
+}
+```
 
 ### Dock
 

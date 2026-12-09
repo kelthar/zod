@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result};
 use client::{ErrorCode, ErrorExt};
 use collections::{BTreeSet, HashMap, hash_map};
 use editor::{
-    Editor, EditorEvent, MultiBufferOffset,
+    Editor, EditorEvent, EditorSettings, MultiBufferOffset,
     items::{
         entry_diagnostic_aware_icon_decoration_and_color,
         entry_diagnostic_aware_icon_name_and_color, entry_git_aware_label_color,
@@ -2215,6 +2215,7 @@ impl ProjectPanel {
         let edited_entry_id;
         let new_project_path: ProjectPath;
         let changes: Vec<Change>;
+        let mut type_rename: Option<(ProjectPath, String, String)> = None;
 
         if is_new_entry {
             self.selection = Some(SelectedEntry {
@@ -2253,6 +2254,19 @@ impl ProjectPanel {
             }
             edited_entry_id = entry.id;
             new_project_path = (worktree_id, new_path).into();
+
+            if !is_dir
+                && ProjectPanelSettings::get_global(cx).rename_symbol_on_file_rename
+                && let Some(old_stem) = entry.path.file_stem()
+                && let Some(new_stem) = new_project_path.path.file_stem()
+                && old_stem != new_stem
+            {
+                type_rename = Some((
+                    new_project_path.clone(),
+                    old_stem.to_string(),
+                    new_stem.to_string(),
+                ));
+            }
 
             // Before renaming, keep track of which directories will need to be
             // created, so we can remove these when undoing.
@@ -2313,6 +2327,39 @@ impl ProjectPanel {
                         // methods that rely on `EntryId` to now rely on the actual
                         // paths.
                         project_panel.undo_manager.record(changes).log_err();
+
+                        if let Some((project_path, old_name, new_name)) = type_rename {
+                            let show_rename_changes =
+                                EditorSettings::get_global(cx).show_rename_changes;
+                            let project = project_panel.project.clone();
+                            let rename_task = project.update(cx, |project, cx| {
+                                project.rename_type_matching_file_name(
+                                    project_path,
+                                    old_name,
+                                    new_name,
+                                    cx,
+                                )
+                            });
+                            cx.spawn(async move |_, cx| {
+                                let transaction = rename_task.await?;
+                                if transaction.0.is_empty() {
+                                    return anyhow::Ok(());
+                                }
+                                if show_rename_changes {
+                                    project.update(cx, |_, cx| {
+                                        cx.emit(project::Event::WorkspaceEditApplied(transaction));
+                                    });
+                                } else {
+                                    let edited_buffers = transaction.0.into_keys().collect();
+                                    let save_task = project.update(cx, |project, cx| {
+                                        project.save_buffers(edited_buffers, cx)
+                                    });
+                                    save_task.await?;
+                                }
+                                Ok(())
+                            })
+                            .detach_and_log_err(cx);
+                        }
 
                         if let Some(selection) = &mut project_panel.selection
                             && selection.entry_id == edited_entry_id
